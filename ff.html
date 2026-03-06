@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Industrial IoT – Air & Water Quality Monitoring</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+:root{
+  --bg:#0a1220;
+  --panel:#111c33;
+  --border:#1f2a44;
+  --text:#e5e7eb;
+  --air:#6366f1;
+  --water:#06b6d4;
+  --good:#22c55e;
+  --bad:#ef4444;
+}
+.light{
+  --bg:#f8fafc;
+  --panel:#ffffff;
+  --border:#cbd5e1;
+  --text:#020617;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Poppins}
+
+.app{max-width:1450px;margin:auto;padding:14px}
+header{
+  display:flex;justify-content:space-between;align-items:center;
+  padding:14px 18px;border-radius:14px;
+  background:var(--panel);border:1px solid var(--border)
+}
+
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+
+.panel{
+  background:linear-gradient(180deg,rgba(255,255,255,.03),transparent);
+  border:1px solid var(--border);
+  border-radius:14px;
+  padding:10px;
+  position:relative;
+}
+
+.panel canvas{width:100%!important;height:160px!important}
+
+/* NEON */
+.panel canvas{
+  filter:
+    drop-shadow(0 0 8px rgba(99,102,241,.35))
+    drop-shadow(0 0 18px rgba(6,182,212,.25));
+}
+
+.good-glow canvas{
+  filter:
+    drop-shadow(0 0 14px rgba(34,197,94,.65))
+    drop-shadow(0 0 32px rgba(34,197,94,.45));
+}
+.bad-glow canvas{
+  filter:
+    drop-shadow(0 0 16px rgba(239,68,68,.75))
+    drop-shadow(0 0 38px rgba(239,68,68,.6));
+}
+
+@keyframes pulseGood{
+  0%{box-shadow:0 0 0 rgba(34,197,94,.3)}
+  50%{box-shadow:0 0 28px rgba(34,197,94,.45)}
+  100%{box-shadow:0 0 0 rgba(34,197,94,.3)}
+}
+@keyframes pulseBad{
+  0%{box-shadow:0 0 0 rgba(239,68,68,.4)}
+  50%{box-shadow:0 0 40px rgba(239,68,68,.7)}
+  100%{box-shadow:0 0 0 rgba(239,68,68,.4)}
+}
+.good-pulse{animation:pulseGood 2.5s infinite}
+.bad-pulse{animation:pulseBad 1.4s infinite}
+
+video{width:100%;height:150px;object-fit:cover;border-radius:10px;border:1px solid var(--border)}
+button,input{
+  background:var(--panel);border:1px solid var(--border);
+  color:var(--text);border-radius:8px;padding:6px 10px;margin-top:6px
+}
+
+.tabs span{
+  padding:6px 14px;border-radius:18px;border:1px solid var(--border);
+  cursor:pointer;margin-left:6px;font-size:13px
+}
+.tabs .active{
+  background:linear-gradient(90deg,var(--water),var(--air));
+  color:#fff;border:none
+}
+
+.scroll-area{max-height:210px;overflow:auto;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:6px;border-bottom:1px solid var(--border);text-align:center}
+
+.good{color:var(--good);font-weight:600}
+.bad{color:var(--bad);font-weight:600}
+
+.section{display:none}
+.section.active{display:block}
+
+#waterMap,#airMap{height:150px;border-radius:10px}
+</style>
+</head>
+
+<body>
+<div class="app">
+
+<header>
+  <h3>Industrial IoT – Environmental Monitoring</h3>
+  <div>
+    <button onclick="toggleTheme()">🌗 Theme</button>
+    <button onclick="exportCSV()">⬇ CSV</button>
+  </div>
+  <div class="tabs">
+    <span class="active" onclick="tab('water',this)">Water</span>
+    <span onclick="tab('air',this)">Air</span>
+  </div>
+</header>
+
+<!-- WATER -->
+<div id="water" class="section active">
+<div class="grid">
+<div class="panel status-panel"><canvas id="wLine"></canvas></div>
+<div class="panel status-panel"><canvas id="wRadar"></canvas></div>
+<div class="panel status-panel"><canvas id="wBar"></canvas></div>
+
+<div class="panel status-panel">
+  <video id="wVideo" autoplay onclick="addWaterSample(Math.random()>0.5)"></video>
+  <button onclick="startWaterCam()">Live Camera</button>
+  <input type="file" onchange="handleWaterFile(this)">
+  <div id="wResult"></div>
+</div>
+
+<div class="panel status-panel"><canvas id="waterQualityIndex"></canvas></div>
+<div class="panel"><div id="waterMap"></div></div>
+</div>
+
+<div class="panel scroll-area status-panel">
+<table>
+<thead><tr><th>#</th><th>pH</th><th>Turb</th><th>DO</th><th>NO₃</th><th>Status</th></tr></thead>
+<tbody id="wTable"></tbody>
+</table>
+</div>
+</div>
+
+<!-- AIR -->
+<div id="air" class="section">
+<div class="grid">
+<div class="panel status-panel"><canvas id="aLine"></canvas></div>
+<div class="panel status-panel"><canvas id="aPollutants"></canvas></div>
+<div class="panel status-panel"><canvas id="aBar"></canvas></div>
+
+<div class="panel status-panel">
+  <video id="aVideo" autoplay></video>
+  <button onclick="startAirCam()">Live Camera</button>
+  <input type="number" id="aqiInput" placeholder="Enter AQI">
+  <button onclick="submitAQI()">Analyze</button>
+  <div id="aResult"></div>
+</div>
+
+<div class="panel status-panel"><canvas id="airSeverity"></canvas></div>
+<div class="panel"><div id="airMap"></div></div>
+</div>
+
+<div class="panel scroll-area status-panel">
+<table>
+<thead>
+<tr><th>#</th><th>AQI</th><th>PM2.5</th><th>PM10</th><th>CO</th><th>NO₂</th><th>SO₂</th><th>Status</th></tr>
+</thead>
+<tbody id="aTable"></tbody>
+</table>
+</div>
+</div>
+
+</div>
+
+<script>
+Chart.defaults.animation={duration:900,easing:'easeOutQuart'};
+Chart.defaults.elements.line.tension=.4;
+
+function applyStatusVisual(status){
+  document.querySelectorAll('.status-panel').forEach(p=>{
+    p.classList.remove('good-glow','bad-glow','good-pulse','bad-pulse');
+    status==="GOOD"
+      ? p.classList.add('good-glow','good-pulse')
+      : p.classList.add('bad-glow','bad-pulse');
+  });
+}
+
+function toggleTheme(){document.documentElement.classList.toggle("light")}
+function tab(id,e){
+ document.querySelectorAll(".tabs span").forEach(x=>x.classList.remove("active"));
+ document.querySelectorAll(".section").forEach(x=>x.classList.remove("active"));
+ e.classList.add("active"); document.getElementById(id).classList.add("active");
+}
+
+let water=[], air=[];
+let wL,wR,wB,wQI,aL,aP,aB,aS;
+
+/* WATER – UNCHANGED */
+function startWaterCam(){navigator.mediaDevices.getUserMedia({video:true}).then(s=>wVideo.srcObject=s)}
+function handleWaterFile(){addWaterSample(Math.random()>0.5)}
+function addWaterSample(b){
+ const d={ph:b?5.8:7.3,turb:b?18:1.4,do:b?3.2:6.7,no3:b?65:12,status:b?"BAD":"GOOD"};
+ water.push(d); updateWater();
+}
+function updateWater(){
+ const x=water.at(-1);
+ applyStatusVisual(x.status);
+ wResult.innerHTML=`<b class="${x.status=="GOOD"?"good":"bad"}">${x.status}</b>`;
+ wTable.innerHTML=water.map((d,i)=>`<tr><td>${i+1}</td><td>${d.ph}</td><td>${d.turb}</td><td>${d.do}</td><td>${d.no3}</td><td class="${d.status=="GOOD"?"good":"bad"}">${d.status}</td></tr>`).join("");
+
+ wL?.destroy(); wL=new Chart(wLine,{type:"line",data:{labels:water.map((_,i)=>i+1),datasets:[{label:"Turbidity",data:water.map(d=>d.turb)}]}});
+ wR?.destroy(); wR=new Chart(wRadar,{type:"radar",data:{labels:["pH","Turb","DO","NO3"],datasets:[{data:[x.ph,x.turb,x.do,x.no3]}]}});
+ wB?.destroy(); wB=new Chart(wBar,{type:"bar",data:{labels:["pH","Turb","DO","NO3"],datasets:[{data:[x.ph,x.turb,x.do,x.no3]}]}});
+ wQI?.destroy(); wQI=new Chart(waterQualityIndex,{type:"bar",data:{labels:["Quality"],datasets:[{data:[x.status=="GOOD"?80:30]}]}});
+}
+
+/* AIR */
+function startAirCam(){navigator.mediaDevices.getUserMedia({video:true}).then(s=>aVideo.srcObject=s)}
+function submitAQI(){const a=+aqiInput.value;if(a) addAirSample(a)}
+function addAirSample(a){
+ const d={aqi:a,pm25:a*.6,pm10:a*.9,co:a*.03,no2:a*.4,so2:a*.2,status:a<=100?"GOOD":"BAD"};
+ air.push(d); updateAir();
+}
+function updateAir(){
+ const x=air.at(-1);
+ applyStatusVisual(x.status);
+ aResult.innerHTML=`<b class="${x.status=="GOOD"?"good":"bad"}">${x.status}</b>`;
+ aTable.innerHTML=air.map((d,i)=>`<tr><td>${i+1}</td><td>${d.aqi}</td><td>${d.pm25.toFixed(1)}</td><td>${d.pm10.toFixed(1)}</td><td>${d.co.toFixed(2)}</td><td>${d.no2.toFixed(1)}</td><td>${d.so2.toFixed(1)}</td><td class="${d.status=="GOOD"?"good":"bad"}">${d.status}</td></tr>`).join("");
+
+ aL?.destroy(); aL=new Chart(aLine,{type:"line",data:{labels:air.map((_,i)=>i+1),datasets:[{label:"AQI",data:air.map(d=>d.aqi)}]}});
+ aP?.destroy(); aP=new Chart(aPollutants,{type:"line",data:{labels:["PM2.5","PM10","CO","NO2","SO2"],datasets:[{data:[x.pm25,x.pm10,x.co,x.no2,x.so2]}]}});
+ aB?.destroy(); aB=new Chart(aBar,{type:"bar",data:{labels:["PM2.5","PM10","CO","NO2","SO2"],datasets:[{data:[x.pm25,x.pm10,x.co,x.no2,x.so2]}]},options:{indexAxis:"y"}});
+ aS?.destroy(); aS=new Chart(airSeverity,{type:"bar",data:{labels:["AQI Severity"],datasets:[{data:[x.aqi]}]}});
+}
+
+/* CSV */
+function exportCSV(){
+ let csv="Type,V1,V2,V3,V4,Status\n";
+ water.forEach(d=>csv+=`Water,${d.ph},${d.turb},${d.do},${d.no3},${d.status}\n`);
+ air.forEach(d=>csv+=`Air,${d.aqi},${d.pm25},${d.pm10},${d.co},${d.status}\n`);
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([csv]));
+ a.download="iot_data.csv"; a.click();
+}
+
+/* MAPS */
+const waterMap=L.map('waterMap').setView([12.97,77.59],13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(waterMap);
+L.circleMarker([12.97,77.59],{radius:8}).addTo(waterMap);
+
+const airMap=L.map('airMap').setView([12.97,77.59],13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(airMap);
+L.circleMarker([12.97,77.59],{radius:8}).addTo(airMap);
+
+/* =========================================================
+   🔹 ONLY ADDITION: AIR WEBCAM AQI NUMBER INPUT
+   ========================================================= */
+aVideo.addEventListener("click",()=>{
+  const detectedAQI = prompt("Show AQI number to camera\nEnter detected AQI value:");
+  if(detectedAQI && !isNaN(detectedAQI)){
+    addAirSample(Number(detectedAQI));
+  }
+});
+</script>
+
+</body>
+</html>
